@@ -1,0 +1,30 @@
+# --- Build output ---
+build/
+cmake-build-*/
+out/
+*.o
+*.a
+*.so
+*.dylib
+
+# --- Secrets / local environment (never commit real credentials) ---
+.env
+*.env
+!.env.example
+
+# --- Logs ---
+logs/
+*.log
+
+# --- IDE / editor ---
+.vscode/
+.idea/
+*.swp
+*~
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+
+# --- Submission archives ---
+*.zip
