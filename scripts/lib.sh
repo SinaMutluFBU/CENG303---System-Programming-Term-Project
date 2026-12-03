@@ -58,19 +58,40 @@ load_env() {
 
   # Defaults for anything not set in .env.
   : "${POSTGRES_IMAGE:=postgres:latest}"
+  : "${POSTGRES_DATA_DIR:=/var/lib/postgresql}"
   : "${POSTGRES_DB:=sis}"
   : "${POSTGRES_USER:=sis_user}"
   : "${DB_CONTAINER:=sis-db}"
   : "${APP_CONTAINER:=sis-app}"
   : "${NETWORK_NAME:=sis-net}"
+  : "${NETWORK_INTERNAL:=true}"
   : "${VOLUME_NAME:=sis-db-data}"
+  : "${LOG_VOLUME_NAME:=sis-app-logs}"
+  : "${DOCKERHUB_USER:=}"
   : "${APP_IMAGE:=sis-project-app}"
-  : "${APP_VERSION:=v0.1.0}"
+  : "${APP_VERSION:=v1.0}"
   : "${DB_WAIT_TIMEOUT:=60}"
-  export POSTGRES_IMAGE POSTGRES_DB POSTGRES_USER DB_CONTAINER APP_CONTAINER \
-         NETWORK_NAME VOLUME_NAME APP_IMAGE APP_VERSION DB_WAIT_TIMEOUT
+  : "${SIS_LOG_LEVEL:=INFO}"
+  export POSTGRES_IMAGE POSTGRES_DATA_DIR POSTGRES_DB POSTGRES_USER DB_CONTAINER APP_CONTAINER \
+         NETWORK_NAME NETWORK_INTERNAL VOLUME_NAME LOG_VOLUME_NAME DOCKERHUB_USER APP_IMAGE \
+         APP_VERSION DB_WAIT_TIMEOUT SIS_LOG_LEVEL
 
   [ -n "${POSTGRES_PASSWORD:-}" ] || die "POSTGRES_PASSWORD must be set in $env_file"
+  [[ "$DB_WAIT_TIMEOUT" =~ ^[0-9]+$ ]] || die "DB_WAIT_TIMEOUT must be a number of seconds"
+}
+
+# True when DOCKERHUB_USER is a real account name (not empty / not the template value).
+has_dockerhub_user() {
+  [ -n "$DOCKERHUB_USER" ] && [ "$DOCKERHUB_USER" != "your-dockerhub-username" ]
+}
+
+# Repository part of the application image: <user>/sis-project-app, or local/sis-project-app.
+image_repo() {
+  if has_dockerhub_user; then
+    printf '%s/%s' "$DOCKERHUB_USER" "$APP_IMAGE"
+  else
+    printf 'local/%s' "$APP_IMAGE"
+  fi
 }
 
 # ---------- docker state queries ----------
@@ -79,4 +100,23 @@ volume_exists()     { docker volume inspect "$1"  >/dev/null 2>&1; }
 container_exists()  { docker container inspect "$1" >/dev/null 2>&1; }
 container_running() {
   [ "$(docker container inspect -f '{{.State.Running}}' "$1" 2>/dev/null || echo false)" = "true" ]
+}
+
+# pg_isready over TCP inside the DB container. TCP (127.0.0.1) instead of the
+# Unix socket matters: during first initialisation the image runs a temporary
+# server that only listens on the socket, which would report "ready" too early.
+db_ready() {
+  docker exec "$DB_CONTAINER" pg_isready -q -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1
+}
+
+# Removes a container if it exists (stops it first). Idempotent.
+remove_container() {
+  local name="$1"
+  if container_exists "$name"; then
+    docker stop --time 10 "$name" >/dev/null 2>&1 || true
+    docker rm --force "$name" >/dev/null
+    log_ok "Removed container $name"
+  else
+    log_info "Container $name does not exist (nothing to do)"
+  fi
 }
