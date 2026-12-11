@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(sis VERSION 0.1.0 DESCRIPTION "Student Information System CLI" LANGUAGES CXX)
+project(sis VERSION 0.2.0 DESCRIPTION "Student Information System CLI" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -25,15 +25,21 @@ message(STATUS "libpqxx ${PQXX_VERSION} -> C++${CMAKE_CXX_STANDARD}")
 
 configure_file(include/sis/version.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/sis/version.hpp @ONLY)
 
-# ---------- executable ----------
-add_executable(sis
-  src/main.cpp
+# ---------- core library (everything except main) ----------
+add_library(sis_core STATIC
   src/config.cpp
+  src/logger.cpp
+  src/pg_repository.cpp
 )
-target_include_directories(sis PRIVATE
+target_include_directories(sis_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
-target_link_libraries(sis PRIVATE PkgConfig::PQXX)
+target_link_libraries(sis_core PUBLIC PkgConfig::PQXX)
+target_compile_options(sis_core PRIVATE -Wall -Wextra -Wpedantic)
+
+# ---------- executable ----------
+add_executable(sis src/main.cpp)
+target_link_libraries(sis PRIVATE sis_core)
 target_compile_options(sis PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS sis RUNTIME DESTINATION bin)
