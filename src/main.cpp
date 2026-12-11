@@ -1,9 +1,10 @@
 // Entry point of the SIS command-line application.
-// Database layer in place: init creates the schema. CRUD commands follow.
 #include <exception>
 #include <iostream>
 #include <string>
+#include <vector>
 
+#include "sis/cli.hpp"
 #include "sis/config.hpp"
 #include "sis/errors.hpp"
 #include "sis/logger.hpp"
@@ -15,31 +16,39 @@ int main(int argc, char* argv[]) {
     Logger& log = Logger::instance();
     log.configureFromEnv();
 
-    const std::string command = argc > 1 ? argv[1] : "help";
-    if (command == "help" || command == "--help") {
-        std::cout << "Usage: sis <help|version|init>\n"
-                     "  init   create the students table if it does not exist\n";
-        return 0;
-    }
-    if (command == "version" || command == "--version") {
-        std::cout << "sis " << kVersion << '\n';
-        return 0;
-    }
-
+    std::string commandName = "(none)";
     try {
-        if (command != "init") throw UsageError("Command '" + command + "' is not implemented yet.");
+        const std::vector<std::string> args(argv + 1, argv + argc);
+        const Command cmd = parseArgs(args);
+        commandName = cmd.name;
+
+        if (cmd.name == "help") {
+            std::cout << usage();
+            return 0;
+        }
+        if (cmd.name == "version") {
+            std::cout << "sis " << kVersion << '\n';
+            return 0;
+        }
+
         const DbConfig config = DbConfig::fromEnv();
         PgStudentRepository repo(config);
         repo.ensureSchema();
-        log.info("init schema ok on " + config.describe());
-        std::cout << "Database is ready (" << config.describe() << ").\n";
+
+        if (cmd.name == "init") {
+            log.info("init schema ok on " + config.describe());
+            std::cout << "Database is ready (" << config.describe() << ").\n";
+            return 0;
+        }
+
+        App(repo, std::cout, std::cin).run(cmd);
         return 0;
     } catch (const SisError& e) {
-        log.error("command=" + command + " failed: " + e.what());
+        log.error("command=" + commandName + " failed: " + e.what());
         std::cerr << "error: " << e.what() << '\n';
         return static_cast<int>(e.code());
     } catch (const std::exception& e) {
-        log.error("command=" + command + " unexpected: " + e.what());
+        log.error("command=" + commandName + " unexpected: " + e.what());
         std::cerr << "unexpected error: " << e.what() << '\n';
         return static_cast<int>(ExitCode::Unexpected);
     }
