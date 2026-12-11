@@ -1,0 +1,4 @@
+id,name,surname,department,email
+2001,Elif,Arslan,CSE,elif.arslan@school.edu
+2002,Burak,Şahin,EE,burak.sahin@school.edu
+1001,Duplicate,Student,CSE,duplicate@school.edu
