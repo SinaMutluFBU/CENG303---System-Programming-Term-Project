@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(sis VERSION 0.2.0 DESCRIPTION "Student Information System CLI" LANGUAGES CXX)
+project(sis VERSION 0.3.0 DESCRIPTION "Student Information System CLI" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -27,9 +27,11 @@ configure_file(include/sis/version.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/
 
 # ---------- core library (everything except main) ----------
 add_library(sis_core STATIC
+  src/cli.cpp
   src/config.cpp
   src/logger.cpp
   src/pg_repository.cpp
+  src/validator.cpp
 )
 target_include_directories(sis_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
