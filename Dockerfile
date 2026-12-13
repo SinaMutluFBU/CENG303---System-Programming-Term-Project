@@ -2,6 +2,7 @@
 #
 # Stages:
 #   builder  compiles the release binary
+#   test     builder + GoogleTest + tests   (docker build --target test)
 #   runtime  small final image: only the shared libraries and the binary (default)
 
 ARG UBUNTU_VERSION=24.04
@@ -24,7 +25,24 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSIS_BUILD_TESTS=OFF \
  && cmake --build build -j"$(nproc)" \
  && strip build/sis
 
-# ---------- Stage 2: runtime ----------
+# ---------- Stage 2: tests ----------
+FROM builder AS test
+
+ARG DEBIAN_FRONTEND=noninteractive
+# Ubuntu's googletest package provides the sources offline (/usr/src/googletest).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends googletest \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY tests ./tests
+RUN cmake -S . -B build-test -DCMAKE_BUILD_TYPE=Debug -DSIS_BUILD_TESTS=ON \
+      -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/usr/src/googletest \
+ && cmake --build build-test -j"$(nproc)"
+
+WORKDIR /src/build-test
+CMD ["ctest", "--output-on-failure"]
+
+# ---------- Stage 3: runtime ----------
 FROM ubuntu:${UBUNTU_VERSION} AS runtime
 
 LABEL org.opencontainers.image.title="sis-project-app" \
