@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(sis VERSION 0.3.0 DESCRIPTION "Student Information System CLI" LANGUAGES CXX)
+project(sis VERSION 0.9.0 DESCRIPTION "Student Information System CLI" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -8,6 +8,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
+
+option(SIS_BUILD_TESTS "Build unit and integration tests (downloads GoogleTest)" OFF)
 
 # libpqxx ships a pkg-config file on Ubuntu and Homebrew.
 find_package(PkgConfig REQUIRED)
@@ -45,3 +47,32 @@ add_executable(sis src/main.cpp)
 target_link_libraries(sis PRIVATE sis_core)
 target_compile_options(sis PRIVATE -Wall -Wextra -Wpedantic)
 install(TARGETS sis RUNTIME DESTINATION bin)
+
+# ---------- tests ----------
+if(SIS_BUILD_TESTS)
+  include(FetchContent)
+  # Pinned to the exact commit of tag v1.15.2 so the dependency cannot change underneath us.
+  FetchContent_Declare(googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG        b514bdc898e2951020cbdca1304b75f5950d1f59 # v1.15.2
+  )
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(googletest)
+
+  enable_testing()
+  include(GoogleTest)
+
+  add_executable(sis_unit_tests
+    tests/unit/test_validator.cpp
+    tests/unit/test_cli.cpp
+    tests/unit/test_config.cpp
+  )
+  target_link_libraries(sis_unit_tests PRIVATE sis_core GTest::gtest_main)
+  gtest_discover_tests(sis_unit_tests PROPERTIES LABELS unit)
+
+  add_executable(sis_integration_tests tests/integration/test_pg_repository.cpp)
+  target_link_libraries(sis_integration_tests PRIVATE sis_core GTest::gtest_main)
+  target_compile_definitions(sis_integration_tests PRIVATE
+    SIS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+  gtest_discover_tests(sis_integration_tests PROPERTIES LABELS integration)
+endif()
