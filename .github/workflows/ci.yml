@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint (shellcheck, no compose)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker Compose must not be used
+        run: |
+          found="$(find . -path ./.git -prune -o -type f \( -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose.yml' -o -name 'compose.yaml' \) -print)"
+          if [ -n "$found" ]; then echo "Compose file found: $found"; exit 1; fi
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh sis
+
+  build-and-test:
+    name: Build + unit & integration tests
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:latest
+        env:
+          POSTGRES_DB: sis_ci
+          POSTGRES_USER: sis_ci
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sis_ci -d sis_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config libpqxx-dev libpq-dev
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DSIS_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Unit tests
+        run: ctest --test-dir build -L unit --output-on-failure
+      - name: Integration tests
+        env:
+          SIS_TEST_DB_HOST: localhost
+          SIS_TEST_DB_PORT: "5432"
+          SIS_TEST_DB_NAME: sis_ci
+          SIS_TEST_DB_USER: sis_ci
+          SIS_TEST_DB_PASSWORD: ci_password
+        run: ctest --test-dir build -L integration --output-on-failure
+
+  docker-e2e:
+    name: Docker end-to-end (Bash orchestration)
+    runs-on: ubuntu-24.04
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create .env
+        run: |
+          cp .env.example .env
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci_e2e_password/' .env
+      - name: start.sh (first run)
+        run: ./scripts/start.sh
+      - name: start.sh (second run must also succeed - idempotency)
+        run: ./scripts/start.sh
+      - name: CRUD cycle through ./sis
+        run: |
+          ./sis add --id 1001 --name Ali --surname Yilmaz --dept CSE --email ali@school.edu
+          ./sis list > out.txt && grep -q "ali@school.edu" out.txt
+          ./sis update --id 1001 --email ali.yilmaz@school.edu
+          ./sis get --id 1001 > out.txt && grep -q "ali.yilmaz@school.edu" out.txt
+          ./sis delete --id 1001
+          ./sis list > out.txt && grep -q "No students found" out.txt
+      - name: Import is atomic (rollback on conflict)
+        run: |
+          ./sis add --id 1001 --name Ali --surname Yilmaz --dept CSE --email ali@school.edu
+          set +e
+          ./sis import --file examples/students_bad.csv
+          code=$?
+          set -e
+          test "$code" -eq 4
+          ./sis list > out.txt
+          test "$(tail -n 1 out.txt)" = "1 student"
+      - name: Tests inside Docker
+        run: ./scripts/test.sh
+      - name: status.sh
+        run: ./scripts/status.sh
+      - name: stop.sh keeps data, start.sh brings it back
+        run: |
+          ./scripts/stop.sh
+          ./scripts/stop.sh
+          ./scripts/start.sh
+          ./sis get --id 1001
+      - name: reset.sh removes everything
+        run: |
+          ./scripts/reset.sh --yes
+          ! docker volume inspect sis-db-data >/dev/null 2>&1
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs sis-db || true
+          docker logs sis-app || true
+
+  publish:
+    name: Publish image to Docker Hub
+    runs-on: ubuntu-24.04
+    needs: [build-and-test, docker-e2e]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/sis-project-app:${{ github.ref_name }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/sis-project-app:latest
