@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Host-side wrapper: forwards a command to the running application container.
+#   ./sis add --id 1001 --name Ali --surname Yilmaz --dept CSE --email ali@school.edu
+#   ./sis list
+#   ./sis import --file examples/students.csv   (the file is streamed from the host)
+set -euo pipefail
+
+# shellcheck source=scripts/lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/lib.sh"
+
+require_docker
+load_env
+container_running "$APP_CONTAINER" || die "SIS is not running. Start it with ./scripts/start.sh"
+
+# A --file path refers to the host, but the program runs in the container.
+# Replace it with "-" (stdin) and stream the file into docker exec.
+args=()
+input_file=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --file)
+      [ $# -ge 2 ] || die "--file needs a path"
+      input_file="$2"; args+=(--file -); shift 2 ;;
+    --file=*)
+      input_file="${1#--file=}"; args+=(--file -); shift ;;
+    *)
+      args+=("$1"); shift ;;
+  esac
+done
+
+# "${args[@]+...}" keeps bash 3.2 (macOS) happy when args is empty under set -u.
+if [ -n "$input_file" ] && [ "$input_file" != "-" ]; then
+  [ -f "$input_file" ] || die "File not found: $input_file"
+  exec docker exec -i "$APP_CONTAINER" sis ${args[@]+"${args[@]}"} < "$input_file"
+elif [ "$input_file" = "-" ]; then
+  exec docker exec -i "$APP_CONTAINER" sis ${args[@]+"${args[@]}"}
+else
+  exec docker exec "$APP_CONTAINER" sis ${args[@]+"${args[@]}"}
+fi

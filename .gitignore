@@ -1,5 +1,6 @@
 # --- Build output ---
 build/
+build-test/
 cmake-build-*/
 out/
 *.o
